@@ -1,0 +1,580 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101a22">
+<title>Haptic wristband</title>
+
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #101a22;
+  --panel: #17232d;
+  --ink: #edf4f5;
+  --muted: #a5b7c0;
+  --line: #30424e;
+  --blue: #8fb0ff;
+  --calm: #55c7c7;
+  --warn: #ffc36b;
+  --btn: #edf4f5;
+  --btnink: #101a22;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  line-height: 1.45;
+}
+
+main {
+  max-width: 30rem;
+  margin: auto;
+  padding: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+h1 {
+  font-size: 1.35rem;
+  margin: 0;
+}
+
+.sub {
+  margin: .25rem 0 0;
+  color: var(--muted);
+  font-size: .92rem;
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 1.5rem 1.1rem;
+  text-align: center;
+}
+
+.meter {
+  height: 7rem;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: .6rem;
+  margin-bottom: 1.1rem;
+}
+
+.meter span {
+  width: 2.5rem;
+  border-radius: 7px 7px 3px 3px;
+  background: #263746;
+}
+
+.meter span:nth-child(1) { height: 26%; }
+.meter span:nth-child(2) { height: 42%; }
+.meter span:nth-child(3) { height: 58%; }
+.meter span:nth-child(4) { height: 78%; }
+.meter span:nth-child(5) { height: 100%; }
+
+.meter span.on {
+  background: var(--blue);
+}
+
+.breath {
+  display: none;
+  height: 7rem;
+  margin-bottom: 1rem;
+  align-items: center;
+  justify-content: center;
+}
+
+.breath i {
+  display: block;
+  width: 6.5rem;
+  height: 6.5rem;
+  border-radius: 50%;
+  background: #1d3a40;
+  border: 3px solid var(--calm);
+  transform: scale(.58);
+  animation: breathe 10s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  0%, 100% { transform: scale(.58); }
+  40% { transform: scale(1); }
+}
+
+body.recovery .meter {
+  display: none;
+}
+
+body.recovery .breath {
+  display: flex;
+}
+
+#state {
+  font-size: 1.55rem;
+  font-weight: 700;
+  margin: 0;
+}
+
+body.recovery #state {
+  color: var(--calm);
+}
+
+#detail {
+  margin: .4rem 0 0;
+  color: var(--muted);
+  font-size: .95rem;
+  min-height: 1.5em;
+}
+
+.controls {
+  display: flex;
+  flex-direction: column;
+  gap: .7rem;
+}
+
+button {
+  font: inherit;
+  font-size: 1.05rem;
+  font-weight: 650;
+  min-height: 3.4rem;
+  border-radius: 12px;
+  border: 2px solid var(--btn);
+  background: var(--btn);
+  color: var(--btnink);
+  cursor: pointer;
+}
+
+button.secondary {
+  background: transparent;
+  color: var(--ink);
+  border-color: var(--line);
+}
+
+button:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 3px;
+}
+
+button[hidden] {
+  display: none;
+}
+
+#status {
+  margin: 0;
+  color: var(--muted);
+  font-size: .9rem;
+}
+
+#status.bad {
+  color: var(--warn);
+}
+
+#note {
+  margin: 0;
+  color: var(--muted);
+  font-size: .85rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .breath i {
+    animation: none;
+    transform: scale(.8);
+  }
+}
+</style>
+</head>
+
+<body>
+<main>
+  <header>
+    <h1>Haptic wristband</h1>
+    <p class="sub">
+      Keep this page open on your Android phone.
+      The simulator sends exposure and recovery cues from your laptop.
+    </p>
+  </header>
+
+  <section class="panel" aria-live="polite">
+    <div class="meter" id="meter" aria-hidden="true">
+      <span></span>
+      <span></span>
+      <span></span>
+      <span></span>
+      <span></span>
+    </div>
+
+    <div class="breath" aria-hidden="true">
+      <i></i>
+    </div>
+
+    <p id="state">Not connected</p>
+    <p id="detail">
+      Tap Connect to enable vibration and connect to the simulator.
+    </p>
+  </section>
+
+  <div class="controls">
+    <button id="connect" type="button">
+      Connect and enable vibration
+    </button>
+
+    <button id="mute" type="button" class="secondary" hidden>
+      Mute haptics
+    </button>
+  </div>
+
+  <p id="status">Waiting for connection.</p>
+
+  <p id="note">
+    For reliable vibration, keep the browser open and prevent the phone
+    from sleeping. Browser vibration is not available on every device.
+  </p>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  /*
+    Each level has a different vibration pattern.
+    Timing controls the perceived intensity, not actual motor amplitude.
+  */
+
+  var PATTERNS = {
+    1: [45, 1150],
+    2: [75, 650, 75, 950],
+    3: [110, 380, 110, 520],
+    4: [160, 220, 160, 300],
+    5: [220, 140, 220, 180]
+  };
+
+  var WS_PORT = 8765;
+  var canVibrate = ("vibrate" in navigator);
+
+  var ws = null;
+  var retryTimer = null;
+  var buzzTimer = null;
+  var started = false;
+  var muted = false;
+  var wakeLock = null;
+
+  var current = { mode: "off" };
+  var recoveryStart = 0;
+  var recoveryTimer = null;
+
+  var $ = function (id) {
+    return document.getElementById(id);
+  };
+
+  var connectBtn = $("connect");
+  var muteBtn = $("mute");
+  var stateEl = $("state");
+  var detailEl = $("detail");
+  var statusEl = $("status");
+  var bars = $("meter").children;
+
+  function stopBuzz() {
+    clearTimeout(buzzTimer);
+    buzzTimer = null;
+
+    if (canVibrate) {
+      navigator.vibrate(0);
+    }
+  }
+
+  function loopPattern(pattern) {
+    if (!started || muted || !canVibrate) {
+      return;
+    }
+
+    navigator.vibrate(pattern);
+
+    var cycle = pattern.reduce(function (a, b) {
+      return a + b;
+    }, 0);
+
+    buzzTimer = setTimeout(function () {
+      loopPattern(pattern);
+    }, cycle + 40);
+  }
+
+  function setStatus(message, bad) {
+    statusEl.textContent = message;
+    statusEl.classList.toggle("bad", !!bad);
+  }
+
+  function render() {
+    var mode = current.mode;
+
+    document.body.classList.toggle(
+      "recovery",
+      mode === "recovery"
+    );
+
+    for (var i = 0; i < bars.length; i++) {
+      bars[i].classList.toggle(
+        "on",
+        mode === "exposure" && i < (current.level || 1)
+      );
+    }
+
+    if (!started) {
+      stateEl.textContent = "Not connected";
+      detailEl.textContent =
+        "Tap Connect to enable vibration and connect to the simulator.";
+      return;
+    }
+
+    if (mode === "exposure") {
+      stateEl.textContent =
+        "Exposure level " + current.level + " of 5";
+
+      var descriptions = {
+        1: "Very gentle, occasional pulse",
+        2: "Gentle paired pulses",
+        3: "Moderate, regular pulses",
+        4: "Strong-feeling, quicker pulses",
+        5: "Most frequent pulse pattern"
+      };
+
+      detailEl.textContent =
+        descriptions[current.level] || "Exposure haptic cue";
+
+    } else if (mode === "recovery") {
+      stateEl.textContent = "Breathe in";
+      detailEl.textContent =
+        "A short cue to breathe in, followed by quiet time to breathe out.";
+
+    } else {
+      stateEl.textContent = "Standing by";
+      detailEl.textContent = "No haptics right now.";
+    }
+  }
+
+  function apply(msg) {
+    if (!msg || !msg.mode) {
+      return;
+    }
+
+    if (msg.mode === "event") {
+      playEvent(msg.type);
+      return;
+    }
+
+    var changed =
+      msg.mode !== current.mode ||
+      msg.level !== current.level;
+
+    current = msg;
+
+    if (changed && msg.mode === "recovery") {
+      recoveryStart = Date.now();
+    }
+
+    render();
+
+    if (!changed) {
+      return;
+    }
+
+    stopBuzz();
+    clearTimeout(recoveryTimer);
+
+    if (!started || muted) {
+      return;
+    }
+
+    if (msg.mode === "exposure") {
+      loopPattern(PATTERNS[msg.level] || PATTERNS[1]);
+
+    } else if (msg.mode === "recovery") {
+      startRecoveryCue();
+    }
+  }
+
+  function startRecoveryCue() {
+    if (!started || muted || !canVibrate) {
+      return;
+    }
+
+    /*
+      Four-second inhale phase with a brief cue.
+      The exhale phase remains quiet.
+    */
+
+    function tick() {
+      if (
+        !started ||
+        muted ||
+        current.mode !== "recovery"
+      ) {
+        return;
+      }
+
+      var phase = (Date.now() - recoveryStart) % 10000;
+
+      if (phase < 4000) {
+        navigator.vibrate(100);
+        stateEl.textContent = "Breathe in";
+      } else {
+        navigator.vibrate(0);
+        stateEl.textContent = "Breathe out";
+      }
+
+      recoveryTimer = setTimeout(
+        tick,
+        phase < 4000 ? 1000 : 500
+      );
+    }
+
+    tick();
+  }
+
+  function playEvent(type) {
+    if (!started || muted || !canVibrate) {
+      return;
+    }
+
+    stopBuzz();
+
+    var pattern =
+      type === "ledge_step"
+        ? [180, 120, 180]
+        : type === "gust"
+          ? [60, 70, 60, 70, 180]
+          : [100, 80, 100];
+
+    navigator.vibrate(pattern);
+
+    setTimeout(function () {
+      if (current.mode === "recovery") {
+        startRecoveryCue();
+      } else if (current.mode === "exposure") {
+        loopPattern(PATTERNS[current.level] || PATTERNS[1]);
+      }
+    }, 750);
+  }
+
+  function connect() {
+    clearTimeout(retryTimer);
+
+    try {
+      ws = new WebSocket(
+        "ws://" + location.hostname + ":" + WS_PORT
+      );
+    } catch (e) {
+      setStatus("Could not start the connection.", true);
+      return;
+    }
+
+    ws.onopen = function () {
+      setStatus(
+        "Connected to simulator at " + location.hostname + "."
+      );
+    };
+
+    ws.onmessage = function (e) {
+      try {
+        apply(JSON.parse(e.data));
+      } catch (err) {
+        // Ignore invalid messages.
+      }
+    };
+
+    ws.onclose = function () {
+      stopBuzz();
+      clearTimeout(recoveryTimer);
+
+      if (started) {
+        setStatus(
+          "Laptop connection lost. Check that the simulator is running " +
+          "and both devices use the same Wi-Fi. Retrying…",
+          true
+        );
+
+        retryTimer = setTimeout(connect, 2000);
+      }
+    };
+
+    ws.onerror = function () {
+      try {
+        ws.close();
+      } catch (e) {}
+    };
+  }
+
+  async function holdScreenOn() {
+    if ("wakeLock" in navigator) {
+      try {
+        wakeLock = await navigator.wakeLock.request("screen");
+      } catch (e) {
+        // Wake lock is optional.
+      }
+    }
+  }
+
+  connectBtn.addEventListener("click", function () {
+    started = true;
+
+    if (canVibrate) {
+      navigator.vibrate([70, 80, 70]);
+    }
+
+    connectBtn.hidden = true;
+    muteBtn.hidden = false;
+
+    holdScreenOn();
+    render();
+    connect();
+
+    if (!canVibrate) {
+      setStatus(
+        "This browser does not expose vibration. Try Chrome on Android; " +
+        "support varies by device.",
+        true
+      );
+    }
+  });
+
+  muteBtn.addEventListener("click", function () {
+    muted = !muted;
+
+    muteBtn.textContent = muted
+      ? "Resume haptics"
+      : "Mute haptics";
+
+    if (muted) {
+      stopBuzz();
+      clearTimeout(recoveryTimer);
+    } else {
+      var old = current;
+      current = { mode: "off" };
+      apply(old);
+    }
+  });
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible" && started) {
+      holdScreenOn();
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
